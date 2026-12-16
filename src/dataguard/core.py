@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import csv
 import math
+import re
+from contextlib import contextmanager
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -12,18 +14,25 @@ import yaml
 TYPES = {"string", "integer", "number", "boolean", "date"}
 
 
-def read_csv(path):
+@contextmanager
+def open_csv(path):
     with Path(path).open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         names = reader.fieldnames
         if not names or len(names) != len(set(names)) or any(not x.strip() for x in names):
             raise ValueError("CSV must have nonempty, unique headers")
-        rows = []
-        for number, row in enumerate(reader, 2):
-            if None in row or any(v is None for v in row.values()):
-                raise ValueError(f"Malformed CSV row at record {number}")
-            rows.append({k: v.strip() for k, v in row.items()})
-    return names, rows
+
+        def records():
+            for number, row in enumerate(reader, 2):
+                if None in row or any(v is None for v in row.values()):
+                    raise ValueError(f"Malformed CSV row at record {number}")
+                yield number, {k: v.strip() for k, v in row.items()}
+        yield names, records()
+
+
+def read_csv(path):
+    with open_csv(path) as (names, records):
+        return names, [row for _, row in records]
 
 
 def parse_value(value, kind):
@@ -57,6 +66,11 @@ def check_contract(contract):
         raise ValueError("Contract requires a nonempty columns mapping")
     if not isinstance(contract.get("allow_extra", True), bool):
         raise ValueError("allow_extra must be boolean")
+    for limit in ("min_rows", "max_rows"):
+        if limit in contract and (not isinstance(contract[limit], int) or contract[limit] < 0):
+            raise ValueError(f"{limit} must be a non-negative integer")
+    if contract.get("min_rows", 0) > contract.get("max_rows", float("inf")):
+        raise ValueError("min_rows must not exceed max_rows")
     for key, rule in contract["columns"].items():
         if not isinstance(key, str) or not isinstance(rule, dict):
             raise ValueError("Column names must be strings and rules must be mappings")
@@ -74,6 +88,13 @@ def check_contract(contract):
                 raise ValueError(f"{key}.{limit} requires a numeric column and finite number")
         if "min" in rule and "max" in rule and rule["min"] > rule["max"]:
             raise ValueError(f"{key}.min must not exceed max")
+        if "pattern" in rule:
+            if rule.get("type", "string") != "string" or not isinstance(rule["pattern"], str):
+                raise ValueError(f"{key}.pattern requires a string regex and string type")
+            try:
+                re.compile(rule["pattern"])
+            except re.error as exc:
+                raise ValueError(f"{key}.pattern is invalid: {exc}") from exc
         if "allowed" in rule and not isinstance(rule["allowed"], list):
             raise ValueError(f"{key}.allowed must be a list")
     return contract
@@ -81,63 +102,70 @@ def check_contract(contract):
 
 def validate(path, contract, max_examples=10):
     contract = check_contract(contract)
-    names, rows = read_csv(path)
-    issues = []
     if max_examples < 0:
         raise ValueError("max_examples must not be negative")
+    issues = []
+    counts = Counter()
+    examples = {}
 
-    def add(column, rule, count, examples=()):
-        if count:
-            issues.append({"column": column, "rule": rule, "count": count,
-                           "example_records": list(examples)[:max_examples]})
+    def fail(column, rule, record=None, count=1):
+        key = (column, rule)
+        counts[key] += count
+        if record is not None and len(examples.setdefault(key, [])) < max_examples:
+            examples[key].append(record)
 
     rules = contract["columns"]
-    for name in names:
-        if name not in rules and not contract.get("allow_extra", True):
-            add(name, "unexpected_column", 1)
-    for name, rule in rules.items():
-        if name not in names:
-            add(name, "missing_required_column", int(rule.get("required", True)))
-            continue
-        kind = rule.get("type", "string")
-        counts = Counter()
-        examples = {}
-        seen = set()
-        null_count = 0
-
-        def fail(key, record):
-            counts[key] += 1
-            if len(examples.setdefault(key, [])) < max_examples:
-                examples[key].append(record)
-
-        for record, row in enumerate(rows, 2):
-            value = row[name]
-            if value == "":
-                null_count += 1
-                if not rule.get("nullable", True):
-                    fail("null_not_allowed", record)
-                continue
-            try:
-                parsed = parse_value(value, kind)
-            except (ValueError, KeyError, OverflowError):
-                fail("invalid_type", record)
-                continue
-            if "min" in rule and parsed < rule["min"]:
-                fail("below_minimum", record)
-            if "max" in rule and parsed > rule["max"]:
-                fail("above_maximum", record)
-            if "allowed" in rule and value not in [str(v) for v in rule["allowed"]]:
-                fail("not_in_allowed_values", record)
-            if rule.get("unique"):
-                if parsed in seen:
-                    fail("duplicate_value", record)
-                seen.add(parsed)
-        if rows and null_count / len(rows) > rule.get("max_null_fraction", 1):
-            add(name, "null_fraction_exceeded", null_count)
-        for key, count in counts.items():
-            add(name, key, count, examples[key])
-    return {"passed": not issues, "rows": len(rows), "columns": len(names),
-            "issue_count": len(issues), "issues": issues}
+    null_counts = Counter()
+    seen = {name: set() for name, rule in rules.items() if rule.get("unique")}
+    patterns = {name: re.compile(rule["pattern"]) for name, rule in rules.items() if "pattern" in rule}
+    allowed = {name: {str(x) for x in rule["allowed"]} for name, rule in rules.items() if "allowed" in rule}
+    count = 0
+    with open_csv(path) as (names, records):
+        for name in names:
+            if name not in rules and not contract.get("allow_extra", True):
+                fail(name, "unexpected_column")
+        for name, rule in rules.items():
+            if name not in names and rule.get("required", True):
+                fail(name, "missing_required_column")
+        active = [(name, rule) for name, rule in rules.items() if name in names]
+        for record, row in records:
+            count += 1
+            for name, rule in active:
+                value = row[name]
+                if value == "":
+                    null_counts[name] += 1
+                    if not rule.get("nullable", True):
+                        fail(name, "null_not_allowed", record)
+                    continue
+                try:
+                    parsed = parse_value(value, rule.get("type", "string"))
+                except (ValueError, KeyError, OverflowError):
+                    fail(name, "invalid_type", record)
+                    continue
+                if "min" in rule and parsed < rule["min"]:
+                    fail(name, "below_minimum", record)
+                if "max" in rule and parsed > rule["max"]:
+                    fail(name, "above_maximum", record)
+                if name in allowed and value not in allowed[name]:
+                    fail(name, "not_in_allowed_values", record)
+                if name in patterns and not patterns[name].fullmatch(value):
+                    fail(name, "pattern_mismatch", record)
+                if name in seen:
+                    if parsed in seen[name]:
+                        fail(name, "duplicate_value", record)
+                    seen[name].add(parsed)
+        for name, rule in active:
+            if count and null_counts[name] / count > rule.get("max_null_fraction", 1):
+                fail(name, "null_fraction_exceeded", count=null_counts[name])
+    if count < contract.get("min_rows", 0):
+        fail("__dataset__", "below_min_rows")
+    if count > contract.get("max_rows", float("inf")):
+        fail("__dataset__", "above_max_rows")
+    for (column, rule), number in sorted(counts.items()):
+        issues.append({"column": column, "rule": rule, "count": number,
+                       "example_records": examples.get((column, rule), [])})
+    return {"passed": not issues, "rows": count, "columns": len(names),
+            "issue_count": len(issues), "issues": issues, "engine": "streaming_csv"}
 
 
 def infer_type(values):
@@ -155,13 +183,20 @@ def infer_type(values):
 
 
 def profile(path):
-    names, rows = read_csv(path)
-    columns = {}
-    for name in names:
-        present = [r[name] for r in rows if r[name] != ""]
-        columns[name] = {"type": infer_type(present), "null_fraction": 1 - len(present) / len(rows) if rows else 0,
-                         "distinct_non_null": len(set(present))}
-    return {"rows": len(rows), "columns": columns}
+    count = 0
+    with open_csv(path) as (names, records):
+        unique = {name: set() for name in names}
+        present = Counter()
+        for _, row in records:
+            count += 1
+            for name in names:
+                if row[name]:
+                    present[name] += 1
+                    unique[name].add(row[name])
+    columns = {name: {"type": infer_type(unique[name]),
+                     "null_fraction": 1-present[name]/count if count else 0,
+                     "distinct_non_null":len(unique[name])} for name in names}
+    return {"rows": count, "columns": columns, "engine": "streaming_csv"}
 
 
 def drift(baseline, current, null_delta=0.10):

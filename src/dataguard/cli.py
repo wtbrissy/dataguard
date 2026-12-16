@@ -12,6 +12,7 @@ def main(argv=None):
     check = sub.add_parser("check")
     check.add_argument("csv", type=Path)
     check.add_argument("--contract", type=Path, required=True)
+    check.add_argument("--html", type=Path, help="Write standalone contract report")
     inspect = sub.add_parser("profile")
     inspect.add_argument("csv", type=Path)
     compare = sub.add_parser("drift")
@@ -29,6 +30,9 @@ def main(argv=None):
         else:
             result = drift(json.loads(args.baseline.read_text(encoding="utf-8")),
                            profile(args.csv), args.null_delta)
+        if args.command == "check" and args.html:
+            from .report import render_html
+            args.html.write_text(render_html(result), encoding="utf-8")
         serialized = json.dumps(result, indent=2, ensure_ascii=False)
         if args.output:
             args.output.write_text(serialized + "\n", encoding="utf-8")

@@ -4,6 +4,12 @@
 
 [![CI](https://github.com/wtbrissy/dataguard/actions/workflows/ci.yml/badge.svg)](https://github.com/wtbrissy/dataguard/actions/workflows/ci.yml)
 
+![Actual generated dashboard](docs/demo/screenshot.png)
+
+**[Download the interactive or standalone demo and packages from Releases](https://github.com/wtbrissy/dataguard/releases/latest).**
+
+
+
 A local CSV validation and schema-drift toolkit for data engineers who need a small, explainable preflight check.
 
 ## Quick start
@@ -45,12 +51,22 @@ flowchart LR
   E --> D
 ```
 
+## v0.2: Streaming checks and HTML reporting
+
+Data validation and profiling process records in one pass instead of retaining every row. Uniqueness and exact profile cardinality still require sets proportional to distinct values. Add dataset row limits and trusted regular expressions to contracts.
+
+```bash
+dataguard check examples/bad.csv --contract examples/contract.yaml --html report.html
+```
+
+The example is intentionally invalid; exit 1 is expected. The offline demo renders the actual failing contract report without source values. Rebuild with `python docs/demo/build.py`.
+
 ## Development
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-[Architecture and limitations](docs/ARCHITECTURE.md). v0.1 is an in-memory CSV tool, not a distributed data platform. Examples are synthetic.
+[Architecture and limitations](docs/ARCHITECTURE.md). v0.2 is a streaming CSV tool, not a distributed data platform. Examples are synthetic.
 
 MIT licensed.

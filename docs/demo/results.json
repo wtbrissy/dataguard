@@ -1,0 +1,47 @@
+{
+  "passed": false,
+  "rows": 3,
+  "columns": 4,
+  "issue_count": 5,
+  "issues": [
+    {
+      "column": "event_id",
+      "rule": "duplicate_value",
+      "count": 1,
+      "example_records": [
+        3
+      ]
+    },
+    {
+      "column": "observed_on",
+      "rule": "invalid_type",
+      "count": 1,
+      "example_records": [
+        3
+      ]
+    },
+    {
+      "column": "station",
+      "rule": "not_in_allowed_values",
+      "count": 1,
+      "example_records": [
+        3
+      ]
+    },
+    {
+      "column": "temperature_c",
+      "rule": "above_maximum",
+      "count": 1,
+      "example_records": [
+        3
+      ]
+    },
+    {
+      "column": "temperature_c",
+      "rule": "null_fraction_exceeded",
+      "count": 1,
+      "example_records": []
+    }
+  ],
+  "engine": "streaming_csv"
+}

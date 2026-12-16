@@ -1,7 +1,7 @@
-# Data contract architecture
+# Architecture
 
-CSV parser → validated YAML/JSON contract → per-column typed rules → bounded issue aggregation → JSON result and CLI exit status.
+Streaming CSV parser → validated YAML/JSON contract → per-field typed rule evaluation → bounded diagnostic aggregation → JSON/HTML report and exit code.
 
-The profile command outputs counts, inferred types and null fractions, not raw values. Drift compares those profiles for added/removed columns, inferred type changes and null-fraction differences beyond a configurable threshold. String values are trimmed; empty cells are nulls. Unique checks ignore nulls. Record references are CSV data record numbers (header counts as one), not physical line numbers for multiline fields.
+Validation reads records once without retaining full rows, preserving counts, bounded record examples, and uniqueness sets only when needed. Profiles also stream records but retain distinct non-null values for each column; cardinality can still consume memory. Contracts support required columns, types, allowed values, null limits, required/unique values, numeric ranges, trusted regular expressions and dataset row-count gates.
 
-v0.1 loads CSV into memory and is designed for small/medium local datasets. Type drift is inference-based and may flag legitimate changes. Distributed execution, statistical distribution drift, DuckDB integration and richer relational contracts are future work.
+Only data-free diagnostics are written. Record references are CSV record numbers, not physical line numbers for multiline fields. Regular expressions are supplied by a trusted operator; untrusted regexes may be computationally expensive. Inferred type drift is advisory; distributed processing, statistically calibrated drift and Parquet/SQL connectors require additional work.
