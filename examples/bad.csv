@@ -1,0 +1,4 @@
+event_id,observed_on,temperature_c,station
+1,2026-01-01,21.4,NORTH
+1,not-a-date,85.0,WEST
+3,2026-01-03,,NORTH

@@ -1,0 +1,18 @@
+allow_extra: false
+columns:
+  event_id:
+    type: integer
+    nullable: false
+    unique: true
+  observed_on:
+    type: date
+    nullable: false
+  temperature_c:
+    type: number
+    min: -50
+    max: 60
+    max_null_fraction: 0.1
+  station:
+    type: string
+    allowed: [NORTH, SOUTH]
+    nullable: false

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+benchmark.json
+benchmark.html
+reposcope.json
+architecture.html
+baseline.json
